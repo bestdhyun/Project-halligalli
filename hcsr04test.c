@@ -119,7 +119,7 @@ static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		case MY_IOCTL_CMD_GET_DIST:
 			printk("devtest: MY_IOCTL_CMD_GET_DIST\n");
 			// 측정된 값을 사용자 공간으로 복사 (구현 필요)
-			if(copy_to_user((int *)arg, &dist, 4)) return -EFAULT;
+			if(copy_to_user((int *)arg, &dist, sizeof(dist))) return -EFAULT;
 			printk("send time: %d\n", dist);
 			break;
 
@@ -181,7 +181,7 @@ irqreturn_t hcsr04_isr(int irq, void *dev_id)
 	else{  //falling edge
 		time2 = ktime_get();
 		if(++dist_list_cnt >= DIST_LIST_CNT) dist_list_cnt = 0;
-		dist_list[dist_list_cnt] = ((time2 - time1) / 1000) / 58.0;
+		dist_list[dist_list_cnt] = ((time2 - time1) / 1000);
 		my_flag = 1;
 		wake_up_interruptible(&my_waitqueue);
 	}
@@ -201,7 +201,7 @@ static void hcsr04_timer_handler(struct timer_list *timer)
 	}
 
 	/* Kernel Timer restart */
-	mod_timer(timer, jiffies + HZ);
+	mod_timer(timer, jiffies + HZ/2);
 }
 
 void work_function(struct work_struct *work)
@@ -216,9 +216,13 @@ void work_function(struct work_struct *work)
 	usleep_range(10, 20);
 	hcsr04_trig_low();
 	
-	if(wait_event_interruptible_timeout(my_waitqueue, my_flag != 0, HZ)){
-		printk("devtest: interrupted\n");
-		return -ERESTARTSYS;
+	long ret = wait_event_interruptible_timeout(my_waitqueue, my_flag != 0, HZ/10);
+	if (ret == 0) {
+    	printk("devtest: timeout\n");
+    	return;
+	} else if (ret < 0) {
+    	printk("devtest: interrupted\n");
+    	return;
 	}
 	
 	printk("devtest: awoken!\n");
@@ -326,7 +330,7 @@ static int driver_probe(struct platform_device *pdev)
 	irq_enabled = 1;
 
 	timer_setup(&hcsr04_timer, hcsr04_timer_handler, 0);
-	hcsr04_timer.expires = jiffies + (HZ);
+	hcsr04_timer.expires = jiffies + (HZ/2);
 	add_timer(&hcsr04_timer);
 
 	return 0;
@@ -350,7 +354,9 @@ static int driver_remove(struct platform_device *pdev)
 {
 	printk("devtest: device_exit\n");
 
-	del_timer(&hcsr04_timer);
+	//del_timer(&hcsr04_timer);
+	del_timer_sync(&hcsr04_timer);
+	cancel_work_sync(&work); // 워크큐 종료 대기 추가
 
 	free_irq(irq_key, NULL); 
 	irq_enabled = 0;

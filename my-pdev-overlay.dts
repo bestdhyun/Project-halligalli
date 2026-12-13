@@ -16,7 +16,7 @@
 				      <0xc0 0x400e0000 0x0 0x4000>,	/* SYS_RIO0 */
 				      <0xc0 0x400f0000 0x0 0x100>;	/* PADS_BANK0 */
 				interrupt-parent = <&rp1_gpio>;
-				interrupts = <16 2> <15 2>;			/* GPIO16, falling edge */
+				interrupts = <16 2>, <15 2>;			/* GPIO16, falling edge */
 				led_status = <0>;
 			};
 

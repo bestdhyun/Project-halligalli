@@ -11,8 +11,11 @@ static struct platform_driver * const my_drivers[] = {
     &my_hcsr04_driver,
 };
 
+
 static int __init all_init(void)
 {
+    int ret;
+    
     ret = platform_register_drivers(my_drivers, ARRAY_SIZE(my_drivers));
 	if(ret) {
 		printk("platform_driver_register failed (ret=%d)\n", ret);

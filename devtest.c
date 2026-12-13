@@ -35,6 +35,7 @@ static char wbuf[MAX_BUF];
 /* SYS_RIO0 */
 #define RIO_PHY_BASE		(RP1_PERI_BASE + 0xe0000)
 #define RIO_PHY_SIZE		0x4000
+#define RIO_IN			0x0008
 #define RIO_SET_OUT		0x2000
 #define RIO_SET_OE		0x2004
 #define RIO_CLR_OUT		0x3000
@@ -51,8 +52,9 @@ static volatile unsigned long pads_base;
 
 #define GPIO_BASE 569
 #define GPIO_KEY_RING 16
-#define GPIO_KEY_REVERSE 16
+#define GPIO_KEY_REVERSE 15
 
+static int irq1, irq2;
 static int irq1_enabled = 0;
 static int irq2_enabled = 0;
 
@@ -79,8 +81,8 @@ static resource_size_t rio_phy_base;
 static resource_size_t rio_phy_size;
 static resource_size_t pads_phy_base;
 static resource_size_t pads_phy_size;
-static int irq_ring = 1;
-static int irq_reverse = 1;
+//static int irq_ring = 1;
+//static int irq_reverse = 1;
 static int led_status;
 
 static void led_init(void)
@@ -109,7 +111,7 @@ static void key_interrupt_init(void)
 
 static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
-	int ret = 0, data;
+	int ret = 0;
 
 	printk("devtest: device_ioctl (minor = %d)\n", iminor(filp->f_path.dentry->d_inode));
 	switch(cmd) {
@@ -148,26 +150,30 @@ static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		case MY_IOCTL_CMD_LED_ON:
 			printk("devtest: MY_IOCTL_CMD_LED_ON\n");
 			led_on();
+			led_status = 1;
 			break;
 
 		case MY_IOCTL_CMD_LED_OFF:
 			printk("devtest: MY_IOCTL_CMD_LED_OFF\n");
 			led_off();
+			led_status = 0;
 			break;
 
 		case MY_IOCTL_CMD_KEY_RING:
 			printk("devtest: MY_IOCTL_CMD_KEY_RING\n");
+			ring_flag = 0;
+
 			if(wait_event_interruptible(waitqueue, ring_flag != 0)) {
 				printk("devtest: interrupted\n");
 				return -ERESTARTSYS;
 			}
 
 			ring_flag = 0;
-			if(copy_to_user((int *)arg, &irq_ring, 4)) return -EFAULT;
+			//if(copy_to_user((int *)arg, &irq_ring, 4)) return -EFAULT;
 			break; 
 
 		case MY_IOCTL_CMD_KEY_REVERSE:
-			printk("devtest: MY_IOCTL_CMD_KEY_RING\n");
+			printk("devtest: MY_IOCTL_CMD_KEY_REVERSE\n");
 			reverse_flag = 0;
 
 			if(wait_event_interruptible(waitqueue, reverse_flag != 0)) {
@@ -176,7 +182,7 @@ static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			}
 
 			reverse_flag = 0;
-			if(copy_to_user((int *)arg, &irq_reverse, 4)) return -EFAULT;
+			//if(copy_to_user((int *)arg, &irq_reverse, 4)) return -EFAULT;
 			break; 
 		
 		default:
@@ -196,7 +202,7 @@ static ssize_t device_read(struct file *filp, char __user *buf, size_t count, lo
 
 static ssize_t device_write(struct file *filp, const char __user *buf, size_t count, loff_t *f_pos)
 {
-	printk("devtest: device_read (minor = %d)\n", iminor(filp->f_path.dentry->d_inode));
+	printk("devtest: device_write (minor = %d)\n", iminor(filp->f_path.dentry->d_inode));
 	return 0;
 }
 
@@ -225,16 +231,7 @@ static const struct file_operations my_fops = {
 irqreturn_t key_isr_ring(int irq, void *dev_id)
 {
 	printk("devtest: %s()\n", __FUNCTION__);
-	ring_flag = 1;
-	wake_up_interruptible(&waitqueue);
-	return IRQ_HANDLED;
-}
-
-irqreturn_t key_isr_threaded(int irq, void *dev_id)
-{
-	printk("devtest: %s()\n", __FUNCTION__);
-	if(led_status) LED_off();
-	return IRQ_HANDLED;
+	return IRQ_WAKE_THREAD;
 }
 
 irqreturn_t key_isr_reverse(int irq, void *dev_id)
@@ -243,6 +240,33 @@ irqreturn_t key_isr_reverse(int irq, void *dev_id)
 	reverse_flag = 1;
 	wake_up_interruptible(&waitqueue);
 	return IRQ_WAKE_THREAD;
+}
+
+irqreturn_t key_isr_threaded_ring(int irq, void *dev_id)
+{
+	u32 val;
+	
+	printk("devtest: %s()\n", __FUNCTION__);
+	msleep(20);
+	//debouncing 
+	val = ioread32((void *)(rio_base + RIO_IN));
+	if ((val & (0x1 << GPIO_KEY_RING)) == 0) {
+		printk("devtest: %s() - valid press\n", __FUNCTION__);
+		ring_flag = 1;
+		wake_up_interruptible(&waitqueue);
+	} else {
+		printk("devtest: %s() - noise ignored\n", __FUNCTION__);
+	}
+	
+	return IRQ_HANDLED;
+}
+
+irqreturn_t key_isr_threaded_reverse(int irq, void *dev_id)
+{
+	printk("devtest: %s()\n", __FUNCTION__);
+	if(led_status) led_off();
+	led_status = 0;
+	return IRQ_HANDLED;
 }
 
 static const struct of_device_id my_pdev_of_match[] = {
@@ -322,7 +346,7 @@ static int driver_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 
 	if(device_property_read_u32(dev, "led_status", &led_status)) {
-		goto err1;
+		goto err9;
 	}
 
 	io_base = (unsigned long)ioremap(io_phy_base, io_phy_size);
@@ -352,16 +376,16 @@ static int driver_probe(struct platform_device *pdev)
 
 	key_interrupt_init();
 
-	if(request_irq(irq1, key_isr_ring, 0, "key_int_ring", NULL)) {
+	if(request_threaded_irq(irq1, key_isr_ring, key_isr_threaded_ring, 0, "key_int_ring", NULL)) {
 		printk("devtest: IRQ %d is not free\n", irq1);
 		ret = -EIO;
 		goto err8;
 	}
 
-	if(request_threaded_irq(irq2, key_isr_reverse, key_isr_threaded, 0, "key_int_reverse", NULL)) {
+	if(request_threaded_irq(irq2, key_isr_reverse, key_isr_threaded_reverse, 0, "key_int_reverse", NULL)) {
 		printk("devtest: IRQ %d is not free\n", irq2);
 		ret = -EIO;
-		goto err8;
+		goto err_irq2;
 	}
 
 	printk("devtest: IRQ %d, %d is enabled\n", irq1, irq2);
@@ -369,6 +393,8 @@ static int driver_probe(struct platform_device *pdev)
 	irq2_enabled = 1;
 
 	return 0;
+err_irq2:
+	free_irq(irq1, NULL);
 err8:
 	iounmap((void *)pads_base);
 err7:
@@ -376,7 +402,7 @@ err7:
 err6:
 	iounmap((void *)io_base);
 err5:
-
+	
 err9:
 	cdev_del(my_cdev);
 err1:
