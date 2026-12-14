@@ -15,4 +15,4 @@ clean:
 	rm -f *.o *.ko *.mod *.mod.c modules.order Module.symvers
 	rm -f .*.*.cmd .*.*.*.cmd
 	rm -rf .tmp_versions
-	rm -f server #client my-pdev.dtbo
+	rm -f server client my-pdev.dtbo
