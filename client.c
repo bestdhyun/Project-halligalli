@@ -1,271 +1,3 @@
-#if 0
-#include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <errno.h>
-#include <string.h>
-#include <sys/ioctl.h>
-#include "my_ioctl.h"
-
-#define DEV_NAME "/dev/mydev"
-#define RBUF_MAX 100
-
-int main(int argc, char *argv[])
-{
-	int fd, len;
-	char rbuf[RBUF_MAX];
-	char *wbuf;
-	int rlen, wlen;
-
-	fd = open(DEV_NAME, O_RDWR);
-	if(fd == -1) {
-		printf("apptest: %s (%d)\n", strerror(errno), __LINE__);
-		return EXIT_FAILURE;
-	}
-	printf("apptest: %s opened\n", DEV_NAME);
-
-	if(argc == 3) {
-		if(strcmp(argv[1], "R") == 0) {
-			len = atoi(argv[2]);
-			if(len > (RBUF_MAX-1)) {
-				printf("apptest: read size is too big(can be read up to %d\n", RBUF_MAX-1);
-				return EXIT_FAILURE;
-			}
-
-			rlen = read(fd, rbuf, len);
-			if(rlen == -1) {
-				printf("apptest: %s (%d)\n", strerror(errno), __LINE__);
-				return EXIT_FAILURE;
-			}
-			rbuf[rlen] = 0;
-			printf("apptest: %d bytes read [%s]\n", rlen, rbuf);
-		} 
-		else if(strcmp(argv[1], "W") == 0) {
-			wbuf = argv[2];
-			len = strlen(wbuf);
-
-			wlen = write(fd, wbuf, len);
-			if(wlen == -1) {
-				printf("apptest: %s (%d)\n", strerror(errno), __LINE__);
-				return EXIT_FAILURE;
-			}
-			wbuf[wlen] = 0;
-			printf("apptest: %d bytes written [%s]\n", wlen, wbuf);
-		}
-		else if(strcmp(argv[1], "I") == 0) {
-			int ret;
-			int uarg = 12345678;
-
-			if(strcmp(argv[2], "1") == 0) {
-				printf("apptest: call ioctl() with MY_IOCTL_CMD_ONE\n");
-				ret = ioctl(fd, MY_IOCTL_CMD_ONE);
-				printf("apptest: return value is %d\n", ret);
-			}
-			else if(strcmp(argv[2], "2") == 0) {
-				printf("apptest: call ioctl() with MY_IOCTL_CMD_TWO\n");
-				ret = ioctl(fd, MY_IOCTL_CMD_TWO, &uarg);
-				printf("apptest: return value is %d\n", ret);
-			}
-			else {
-				printf("apptest: call ioctl() with unknown command\n");
-				ret = ioctl(fd, MY_IOCTL_CMD_THREE);
-				printf("apptest: return value is %d (errno = %d)\n", ret, errno);
-			}
-		}
-		else if(strcmp(argv[1], "L") == 0) {
-			int ret;
-
-			if(strcmp(argv[2], "ON") == 0) {
-				printf("apptest: call ioctl() with MY_IOCTL_CMD_LED_ON\n");
-				ret = ioctl(fd, MY_IOCTL_CMD_LED_ON);
-				printf("apptest: return value is %d\n", ret);
-			}
-			else if(strcmp(argv[2], "OFF") == 0) {
-				printf("apptest: call ioctl() with MY_IOCTL_CMD_LED_OFF\n");
-				ret = ioctl(fd, MY_IOCTL_CMD_LED_OFF);
-				printf("apptest: return value is %d\n", ret);
-			}
-			else {
-				printf("apptest: call ioctl() with unknown command\n");
-			}
-		}
-		else if(strcmp(argv[1], "Q") == 0) {
-			int ret;
-
-			if(strcmp(argv[2], "EN") == 0) {
-				printf("apptest: call ioctl() with MY_IOCTL_CMD_IRQ_EN\n");
-				ret = ioctl(fd, MY_IOCTL_CMD_IRQ_EN);
-				printf("apptest: return value is %d\n", ret);
-			}
-			else if(strcmp(argv[2], "DIS") == 0) {
-				printf("apptest: call ioctl() with MY_IOCTL_CMD_IRQ_DIS\n");
-				ret = ioctl(fd, MY_IOCTL_CMD_IRQ_DIS);
-				printf("apptest: return value is %d\n", ret);
-			}
-			else {
-				printf("apptest: call ioctl() with unknown command\n");
-			}
-		}
-	}
-
-	close(fd);
-	printf("apptest: %s closed\n", DEV_NAME);
-
-	return EXIT_SUCCESS;
-}
-#endif
-
-#if 0
-#include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/ioctl.h>
-#include <pthread.h>
-#include <signal.h>
-#include <errno.h>
-
-#include "my_ioctl.h"
-
-#define DEV_PDEV    "/dev/my_pdev"    // Major 120, Minor 0
-#define DEV_HCSR04  "/dev/my_hcsr04"  // Major 120, Minor 4
-#define DEV_BUZZER  "/dev/my_buzzer"  // Major 120, Minor 8
-
-static int fd_pdev = -1;
-static int fd_hcsr04 = -1;
-static int fd_buzzer = -1;
-
-#define SIG_ERR ((sighandler_t) -1)
-
-static volatile sig_atomic_t running = 1;
-static pthread_mutex_t buzzer_mutex = PTHREAD_MUTEX_INITIALIZER;
-
-void sigint_handler(int sig)
-{
-    running = 0;
-}
-
-/* Ring 스위치 감시 스레드 */
-void *ring_key_thread(void *arg)
-{
-    int freq = 1000;
-
-    while (running) {
-        if (ioctl(fd_pdev, MY_IOCTL_CMD_KEY_RING, 0) < 0) {
-            if (errno == EINTR) break;
-            perror("ioctl KEY_RING");
-            break;
-        }
-
-        printf("\n[KEY] RING pressed -> LED ON & Beep(1000Hz)\n");
-        ioctl(fd_pdev, MY_IOCTL_CMD_LED_ON, 0);
-
-        pthread_mutex_lock(&buzzer_mutex);
-        ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_ON, &freq);
-        usleep(200000); // 200ms
-        ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_OFF, 0);
-        pthread_mutex_unlock(&buzzer_mutex);
-    }
-    return NULL;
-}
-
-/* Reverse 스위치 감시 스레드 */
-void *reverse_key_thread(void *arg)
-{
-    while (running) {
-        if (ioctl(fd_pdev, MY_IOCTL_CMD_KEY_REVERSE, 0) < 0) {
-            if (errno == EINTR) break;
-            perror("ioctl KEY_REVERSE");
-            break;
-        }
-
-        printf("\n[KEY] REVERSE pressed -> LED OFF (by ISR) & Buzzer OFF\n");
-
-        pthread_mutex_lock(&buzzer_mutex);
-        ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_OFF, 0);
-        pthread_mutex_unlock(&buzzer_mutex);
-    }
-    return NULL;
-}
-
-int main(void)
-{
-    pthread_t tid_ring, tid_reverse;
-    unsigned int echo_us = 0;
-    double dist_cm = 0.0;
-    int warn_freq = 2000;
-    int is_warning = 0;
-
-    signal(SIGINT, sigint_handler);
-
-    /* 1. 디바이스 파일 열기 */
-    fd_pdev = open(DEV_PDEV, O_RDWR);
-    fd_hcsr04 = open(DEV_HCSR04, O_RDWR);
-    fd_buzzer = open(DEV_BUZZER, O_RDWR);
-
-    if (fd_pdev < 0 || fd_hcsr04 < 0 || fd_buzzer < 0) {
-        perror("Device open failed");
-        goto cleanup;
-    }
-
-    printf("=== All Drivers Test Started (Press Ctrl+C to exit) ===\n");
-
-    /* 2. 스위치 감시 스레드 생성 */
-    pthread_create(&tid_ring, NULL, ring_key_thread, NULL);
-    pthread_create(&tid_reverse, NULL, reverse_key_thread, NULL);
-
-    /* 3. 메인 루프: 0.5초마다 초음파 거리 측정 및 근접 경고 */
-    while (running) {
-        if (ioctl(fd_hcsr04, MY_IOCTL_CMD_GET_DIST, &echo_us) < 0) {
-            perror("ioctl GET_DIST");
-        } else {
-            dist_cm = echo_us / 58.0;
-            printf("[HCSR04] Time: %u us | Distance: %.2f cm\n", echo_us, dist_cm);
-
-            /* 20cm 이내 접근 시 부저 경고음 */
-            pthread_mutex_lock(&buzzer_mutex);
-            if (dist_cm > 0.0 && dist_cm < 20.0) {
-                if (!is_warning) {
-                    printf("  -> [WARN] Too close! Buzzer ON (2000Hz)\n");
-                    ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_ON, &warn_freq);
-                    is_warning = 1;
-                }
-            } else {
-                if (is_warning) {
-                    printf("  -> [SAFE] Distance safe. Buzzer OFF\n");
-                    ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_OFF, 0);
-                    is_warning = 0;
-                }
-            }
-            pthread_mutex_unlock(&buzzer_mutex);
-        }
-        usleep(500000); // 500ms 대기
-    }
-
-    printf("\nExiting... Turning off LED and Buzzer.\n");
-    pthread_cancel(tid_ring);
-    pthread_cancel(tid_reverse);
-    pthread_join(tid_ring, NULL);
-    pthread_join(tid_reverse, NULL);
-
-cleanup:
-    if (fd_buzzer >= 0) {
-        ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_OFF, 0);
-        close(fd_buzzer);
-    }
-    if (fd_pdev >= 0) {
-        ioctl(fd_pdev, MY_IOCTL_CMD_LED_OFF, 0);
-        close(fd_pdev);
-    }
-    if (fd_hcsr04 >= 0) {
-        close(fd_hcsr04);
-    }
-
-    return 0;
-}
-#endif
-
 #if 1
 #include <sys/types.h> // basic type definitions
 #include <sys/socket.h> // socket(), AF_INET, ...
@@ -325,6 +57,11 @@ char *SERVERIP = (char *)"10.10.16.105";
 #define SERVERPORT 9000
 #define BUFSIZE 512
 #define NAME_SIZE 40
+#define BANANA ')'
+#define PLUM  '%'
+#define LIME  'o'
+#define STRAWBERRY '*'
+
 char name[NAME_SIZE]="[DEFAULT]";
 SOCKET sock = INVALID_SOCKET;
 
@@ -334,6 +71,93 @@ int player_id;
 void sigint_handler(int signal);
 
 struct client_packet send_pkt;
+
+void print_top_cards()
+{
+	char fruits[4] = {BANANA, PLUM, LIME, STRAWBERRY};
+	printf("=======================================================================\n");
+	printf("Opponent Opening card\n");
+	if(recv_pkt.top[1-player_id].num == 1){
+		printf("\n\n");
+		printf("    %c    \t%d remaining\n", fruits[recv_pkt.top[1-player_id].fruit], recv_pkt.deck_cnt[1-player_id]);
+		printf("\n\n");
+				
+	}
+	else if(recv_pkt.top[1-player_id].num == 2){
+		printf("\n%c        \n", fruits[recv_pkt.top[1-player_id].fruit]);
+		printf("          \t%d remaining\n", recv_pkt.deck_cnt[1-player_id]);
+		printf("        %c\n\n", fruits[recv_pkt.top[1-player_id].fruit]);
+	
+	}
+	else if(recv_pkt.top[1-player_id].num == 3){
+		printf("\n%c        \n", fruits[recv_pkt.top[1-player_id].fruit]);
+		printf("    %c      \t%d remaining\n", fruits[recv_pkt.top[1-player_id].fruit], recv_pkt.deck_cnt[1-player_id]);
+		printf("        %c\n\n", fruits[recv_pkt.top[1-player_id].fruit]);
+			
+	}
+	else if(recv_pkt.top[1-player_id].num == 4){
+		printf("\n%c        %c\n", fruits[recv_pkt.top[1-player_id].fruit], fruits[recv_pkt.top[1-player_id].fruit]);
+		printf("          \t%d remaining\n", recv_pkt.deck_cnt[1-player_id]);
+		printf("%c        %c\n\n", fruits[recv_pkt.top[1-player_id].fruit], fruits[recv_pkt.top[1-player_id].fruit]);
+				
+	}
+	else if(recv_pkt.top[1-player_id].num == 5){
+		printf("\n%c        %c\n", fruits[recv_pkt.top[1-player_id].fruit], fruits[recv_pkt.top[1-player_id].fruit]);
+		printf("    %c      \t%d remaining\n", fruits[recv_pkt.top[1-player_id].fruit], recv_pkt.deck_cnt[1-player_id]);
+		printf("%c        %c\n\n", fruits[recv_pkt.top[1-player_id].fruit], fruits[recv_pkt.top[1-player_id].fruit]);
+				
+	}
+	else{
+		for(int i = 0; i < 5; i++){
+			if(i == 2){
+				printf("\t%dremaining", recv_pkt.deck_cnt[1-player_id]);
+			}
+			printf("\n");
+		}
+	}
+
+	printf("-----------------------------------------------------------------------\n");
+	printf("Your opening card\n");
+	if(recv_pkt.top[player_id].num == 1){
+		printf("\n\n");
+		printf("    %c    \t%d remaining\n", fruits[recv_pkt.top[player_id].fruit], recv_pkt.deck_cnt[player_id]);
+		printf("\n\n");
+				
+	}
+	else if(recv_pkt.top[player_id].num == 2){
+		printf("\n%c        \n", fruits[recv_pkt.top[player_id].fruit]);
+		printf("          \t%d remaining\n", recv_pkt.deck_cnt[player_id]);
+		printf("        %c\n\n", fruits[recv_pkt.top[player_id].fruit]);
+	
+	}
+	else if(recv_pkt.top[player_id].num == 3){
+		printf("\n%c        \n", fruits[recv_pkt.top[player_id].fruit]);
+		printf("    %c      \t%d remaining\n", fruits[recv_pkt.top[player_id].fruit], recv_pkt.deck_cnt[player_id]);
+		printf("        %c\n\n", fruits[recv_pkt.top[player_id].fruit]);
+			
+	}
+	else if(recv_pkt.top[player_id].num == 4){
+		printf("\n%c        %c\n", fruits[recv_pkt.top[player_id].fruit], fruits[recv_pkt.top[player_id].fruit]);
+		printf("          \t%d remaining\n", recv_pkt.deck_cnt[player_id]);
+		printf("%c        %c\n\n", fruits[recv_pkt.top[player_id].fruit], fruits[recv_pkt.top[player_id].fruit]);
+				
+	}
+	else if(recv_pkt.top[player_id].num == 5){
+		printf("\n%c        %c\n", fruits[recv_pkt.top[player_id].fruit], fruits[recv_pkt.top[player_id].fruit]);
+		printf("    %c      \t%d remaining\n", fruits[recv_pkt.top[player_id].fruit], recv_pkt.deck_cnt[player_id]);
+		printf("%c        %c\n\n", fruits[recv_pkt.top[player_id].fruit], fruits[recv_pkt.top[player_id].fruit]);
+				
+	}
+	else{
+		for(int i = 0; i < 5; i++){
+			if(i == 2){
+				printf("\t%dremaining", recv_pkt.deck_cnt[player_id]);
+			}
+			printf("\n");
+		}
+	}
+	printf("=======================================================================\n");
+}
 
 void *ring_thread(void *arg)
 {
@@ -529,10 +353,13 @@ void *broadcast_thread(void *arg)
 				return NULL;
 		}
 
+		print_top_cards();
+		
 		/* 현재 턴 기준으로 LED 동기화 */
 		if (recv_pkt.running) {
 			if (recv_pkt.current_turn == player_id) {
 				ioctl(fd_pdev, MY_IOCTL_CMD_LED_ON, 0);
+				printf("Your Turn\n");
 			} else {
 				ioctl(fd_pdev, MY_IOCTL_CMD_LED_OFF, 0);
 			}
@@ -570,6 +397,8 @@ int main(int argc, char *argv[])
     }
 	
 	printf("Device Checking: press A and B once\n");
+	ioctl(fd_pdev, MY_IOCTL_CMD_IRQ2_EN, 0);
+	ioctl(fd_pdev, MY_IOCTL_CMD_IRQ1_EN, 0);
 	ret = ioctl(fd_pdev, MY_IOCTL_CMD_KEY_RING);
 	if (!ret){
 		printf("A switch connected\n");
@@ -609,12 +438,14 @@ int main(int argc, char *argv[])
 		err_display("recv() error");
 		goto cleanup;
 	}
+	printf("Game Start\n");
 	player_id = recv_pkt.your_id;
 
 	if(recv_pkt.event_code == EVT_GAME_START){
 		/* 게임 시작 시 선공 플레이어 LED 켜기, 후공은 IRQ2 비활성화 */
 		if (recv_pkt.current_turn == player_id) {
 			ioctl(fd_pdev, MY_IOCTL_CMD_LED_ON, 0);
+			printf("Your Turn\n");
 		} else {
 			ioctl(fd_pdev, MY_IOCTL_CMD_LED_OFF, 0);
 			ioctl(fd_pdev, MY_IOCTL_CMD_IRQ2_DIS, 0);
@@ -659,6 +490,9 @@ cleanup:
 	if (sock >= 0) {
 		close(sock);
 	}
+	ioctl(fd_pdev, MY_IOCTL_CMD_LED_OFF, 0);
+	ioctl(fd_pdev, MY_IOCTL_CMD_IRQ2_EN, 0);
+	ioctl(fd_pdev, MY_IOCTL_CMD_IRQ2_EN, 0);
 	pthread_mutex_destroy(&send_mutex);
 	pthread_mutex_destroy(&buzzer_mutex);
 	return EXIT_SUCCESS;
