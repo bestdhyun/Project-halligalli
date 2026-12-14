@@ -487,6 +487,7 @@ cleanup:
 void sigint_handler(int signal)
 {
 	(void)signal;
+	printf("Program exit()\n");
 	running = 0;
 	if (fd_buzzer >= 0) {
         ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_OFF, 0);
@@ -507,6 +508,5 @@ void sigint_handler(int signal)
 	ioctl(fd_pdev, MY_IOCTL_CMD_IRQ2_DIS, 0);
 	pthread_mutex_destroy(&send_mutex);
 	pthread_mutex_destroy(&buzzer_mutex);
-	printf("Program exit()");
 	_exit(EXIT_FAILURE);
 }
