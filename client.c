@@ -281,7 +281,9 @@ cleanup:
 #include <string.h> // strerror(), ...
 #include <errno.h> // errno
 #include <signal.h> //signal
-#include "my_ioctl.h"
+
+#include "protocol.h";
+#include "my_ioctl.h";
 
 #define DEV_PDEV    "/dev/my_pdev"    // Major 120, Minor 0
 #define DEV_HCSR04  "/dev/my_hcsr04"  // Major 120, Minor 4

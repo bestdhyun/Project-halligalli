@@ -9,7 +9,7 @@ default:
 	$(MAKE) -C $(KERNELDIR) M=$(PWD) modules
 	$(CC) -Wall -o client client.c -lpthread
 add:
-	$(CC) -Wall -o server server.c
+	$(CC) -Wall -o server server.c -lpthread
 	dtc -@ -I dts -O dtb -o my-pdev.dtbo my-pdev-overlay.dts
 
 clean:
