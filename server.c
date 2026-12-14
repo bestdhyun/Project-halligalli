@@ -127,6 +127,7 @@ int main(int argc, char *argv[])
         }
     }
     close(listen_sock);
+    pthread_mutex_destroy(&g_mutex);
     return EXIT_SUCCESS;
 }
 
@@ -214,12 +215,12 @@ static void broadcast_state(int event_code, int event_player) {
     struct game_packet pkt;                                                                                                                                                         
     memset(&pkt, 0, sizeof(pkt));                                                                                                                                                   
                                                                                                                                                                                         
-    pkt.running      = g_state.running;                                                                                                                                             
+    pkt.running = g_state.running;                                                                                                                                             
     pkt.current_turn = g_state.current_turn;                                                                                                                                        
-    pkt.round_id     = g_state.round_id;                                                                                                                                            
-    pkt.event_code   = event_code;                                                                                                                                                  
+    pkt.round_id = g_state.round_id;                                                                                                                                            
+    pkt.event_code = event_code;                                                                                                                                                  
     pkt.event_player = event_player;                                                                                                                                                
-    pkt.winner       = g_state.winner;                                                                                                                                              
+    pkt.winner = g_state.winner;                                                                                                                                              
                                                                                                                                                                                         
     for (int p = 0; p < MAX_CLIENTS; p++) {                                                                                                                                         
         pkt.deck_cnt[p]  = g_state.hand[p].count;                                                                                                                                   
@@ -338,7 +339,7 @@ void *client_thread(void *arg)
             }                                                                                                                                                                       
         }                                                                                                                                                                           
         else if (req.action == ACT_FOUL) {                                                                                                                                          
-            time_t now = time(NULL);                                                                                                                                                
+            time_t now = time(NULL);      // 유저공간 ktimer                                                                                                                                          
                                                                                                                                                                                         
             // 예외 1: 지금 종 쳐야 하는 상황(합 5)이면 손 뻗는 건 정상 -> 무시                                                                                                     
             // 예외 2: 2~3초 쿨다운 -> 손 계속 대고 있어도 카드가 순식간에 다 날아가지 않게 방어                                                                                    
