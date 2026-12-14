@@ -1,4 +1,3 @@
-#if 1
 #include <sys/types.h> // basic type definitions
 #include <sys/socket.h> // socket(), AF_INET, ...
 #include <arpa/inet.h> // htons(), htonl(), ...
@@ -72,91 +71,72 @@ void sigint_handler(int signal);
 
 struct client_packet send_pkt;
 
-void print_top_cards()
+#define COLOR_YELLOW "\033[33m" // 바나나 (노랑)
+#define COLOR_PURPLE "\033[35m" // 자두 (보라)
+#define COLOR_GREEN  "\033[32m" // 라임 (초록)
+#define COLOR_RED    "\033[31m" // 딸기 (빨강)
+#define COLOR_RESET  "\033[0m"  // 색상 초기화
+
+// 카드 1장을 색상과 함께 출력하는 보조 함수
+static void print_single_card(int fruit_idx, int num, int remain)
 {
 	char fruits[4] = {BANANA, PLUM, LIME, STRAWBERRY};
-	printf("=======================================================================\n");
-	printf("Opponent Opening card\n");
-	if(recv_pkt.top[1-player_id].num == 1){
+	const char *colors[4] = {COLOR_YELLOW, COLOR_PURPLE, COLOR_GREEN, COLOR_RED};
+
+	// 범위 안전 체크 및 변수 추출
+	char f = (fruit_idx >= 0 && fruit_idx < 4) ? fruits[fruit_idx] : '?';
+	const char *c = (fruit_idx >= 0 && fruit_idx < 4) ? colors[fruit_idx] : COLOR_RESET;
+
+	if (num == 1) {
 		printf("\n\n");
-		printf("    %c    \t%d remaining\n", fruits[recv_pkt.top[1-player_id].fruit], recv_pkt.deck_cnt[1-player_id]);
+		printf("    %s%c%s    \t%d remaining\n", c, f, COLOR_RESET, remain);
 		printf("\n\n");
-				
 	}
-	else if(recv_pkt.top[1-player_id].num == 2){
-		printf("\n%c        \n", fruits[recv_pkt.top[1-player_id].fruit]);
-		printf("          \t%d remaining\n", recv_pkt.deck_cnt[1-player_id]);
-		printf("        %c\n\n", fruits[recv_pkt.top[1-player_id].fruit]);
-	
+	else if (num == 2) {
+		printf("\n%s%c%s        \n", c, f, COLOR_RESET);
+		printf("          \t%d remaining\n", remain);
+		printf("        %s%c%s\n\n", c, f, COLOR_RESET);
 	}
-	else if(recv_pkt.top[1-player_id].num == 3){
-		printf("\n%c        \n", fruits[recv_pkt.top[1-player_id].fruit]);
-		printf("    %c      \t%d remaining\n", fruits[recv_pkt.top[1-player_id].fruit], recv_pkt.deck_cnt[1-player_id]);
-		printf("        %c\n\n", fruits[recv_pkt.top[1-player_id].fruit]);
-			
+	else if (num == 3) {
+		printf("\n%s%c%s        \n", c, f, COLOR_RESET);
+		printf("    %s%c%s      \t%d remaining\n", c, f, COLOR_RESET, remain);
+		printf("        %s%c%s\n\n", c, f, COLOR_RESET);
 	}
-	else if(recv_pkt.top[1-player_id].num == 4){
-		printf("\n%c        %c\n", fruits[recv_pkt.top[1-player_id].fruit], fruits[recv_pkt.top[1-player_id].fruit]);
-		printf("          \t%d remaining\n", recv_pkt.deck_cnt[1-player_id]);
-		printf("%c        %c\n\n", fruits[recv_pkt.top[1-player_id].fruit], fruits[recv_pkt.top[1-player_id].fruit]);
-				
+	else if (num == 4) {
+		printf("\n%s%c%s        %s%c%s\n", c, f, COLOR_RESET, c, f, COLOR_RESET);
+		printf("          \t%d remaining\n", remain);
+		printf("%s%c%s        %s%c%s\n\n", c, f, COLOR_RESET, c, f, COLOR_RESET);
 	}
-	else if(recv_pkt.top[1-player_id].num == 5){
-		printf("\n%c        %c\n", fruits[recv_pkt.top[1-player_id].fruit], fruits[recv_pkt.top[1-player_id].fruit]);
-		printf("    %c      \t%d remaining\n", fruits[recv_pkt.top[1-player_id].fruit], recv_pkt.deck_cnt[1-player_id]);
-		printf("%c        %c\n\n", fruits[recv_pkt.top[1-player_id].fruit], fruits[recv_pkt.top[1-player_id].fruit]);
-				
+	else if (num == 5) {
+		printf("\n%s%c%s        %s%c%s\n", c, f, COLOR_RESET, c, f, COLOR_RESET);
+		printf("    %s%c%s      \t%d remaining\n", c, f, COLOR_RESET, remain);
+		printf("%s%c%s        %s%c%s\n\n", c, f, COLOR_RESET, c, f, COLOR_RESET);
 	}
-	else{
-		for(int i = 0; i < 5; i++){
-			if(i == 2){
-				printf("\t%dremaining", recv_pkt.deck_cnt[1-player_id]);
+	else {
+		for (int i = 0; i < 5; i++) {
+			if (i == 2) {
+				printf("          \t%d remaining", remain);
 			}
 			printf("\n");
 		}
 	}
+}
+
+void print_top_cards()
+{
+	int opp = 1 - player_id;
+
+	printf("\033[2J\033[H");
+	printf("=======================================================================\n");
+	printf("Opponent Opening card\n");
+	print_single_card(recv_pkt.top[opp].fruit, recv_pkt.top[opp].num, recv_pkt.deck_cnt[opp]);
 
 	printf("-----------------------------------------------------------------------\n");
 	printf("Your opening card\n");
-	if(recv_pkt.top[player_id].num == 1){
-		printf("\n\n");
-		printf("    %c    \t%d remaining\n", fruits[recv_pkt.top[player_id].fruit], recv_pkt.deck_cnt[player_id]);
-		printf("\n\n");
-				
-	}
-	else if(recv_pkt.top[player_id].num == 2){
-		printf("\n%c        \n", fruits[recv_pkt.top[player_id].fruit]);
-		printf("          \t%d remaining\n", recv_pkt.deck_cnt[player_id]);
-		printf("        %c\n\n", fruits[recv_pkt.top[player_id].fruit]);
-	
-	}
-	else if(recv_pkt.top[player_id].num == 3){
-		printf("\n%c        \n", fruits[recv_pkt.top[player_id].fruit]);
-		printf("    %c      \t%d remaining\n", fruits[recv_pkt.top[player_id].fruit], recv_pkt.deck_cnt[player_id]);
-		printf("        %c\n\n", fruits[recv_pkt.top[player_id].fruit]);
-			
-	}
-	else if(recv_pkt.top[player_id].num == 4){
-		printf("\n%c        %c\n", fruits[recv_pkt.top[player_id].fruit], fruits[recv_pkt.top[player_id].fruit]);
-		printf("          \t%d remaining\n", recv_pkt.deck_cnt[player_id]);
-		printf("%c        %c\n\n", fruits[recv_pkt.top[player_id].fruit], fruits[recv_pkt.top[player_id].fruit]);
-				
-	}
-	else if(recv_pkt.top[player_id].num == 5){
-		printf("\n%c        %c\n", fruits[recv_pkt.top[player_id].fruit], fruits[recv_pkt.top[player_id].fruit]);
-		printf("    %c      \t%d remaining\n", fruits[recv_pkt.top[player_id].fruit], recv_pkt.deck_cnt[player_id]);
-		printf("%c        %c\n\n", fruits[recv_pkt.top[player_id].fruit], fruits[recv_pkt.top[player_id].fruit]);
-				
-	}
-	else{
-		for(int i = 0; i < 5; i++){
-			if(i == 2){
-				printf("\t%dremaining", recv_pkt.deck_cnt[player_id]);
-			}
-			printf("\n");
-		}
-	}
+	print_single_card(recv_pkt.top[player_id].fruit, recv_pkt.top[player_id].num, recv_pkt.deck_cnt[player_id]);
+
 	printf("=======================================================================\n");
+	fflush(stdout);
 }
 
 void *ring_thread(void *arg)
@@ -291,6 +271,7 @@ void *broadcast_thread(void *arg)
 			recv_pkt.running = 0;
 			break;
 		}
+		print_top_cards();
 		//터미널에 gui 형태로 패킷 내용을 실제 게임처럼 구현
 		switch(recv_pkt.event_code)
 		{
@@ -346,14 +327,21 @@ void *broadcast_thread(void *arg)
 
 			case EVT_GAME_OVER:
 				printf("Game Over\n");
+				if(player_id == recv_pkt.winner){
+					printf("You Win!\n");
+				}
+				else if(recv_pkt.winner == -1){
+					printf("Draw!\n");
+				}
+				else{
+					printf("You Lose!\n");
+				}
 				return NULL;
 
 			case EVT_OPPONENT_LEFT:
 				printf("Opponent left the game.\n");
 				return NULL;
 		}
-
-		print_top_cards();
 		
 		/* 현재 턴 기준으로 LED 동기화 */
 		if (recv_pkt.running) {
@@ -457,8 +445,6 @@ int main(int argc, char *argv[])
 		pthread_create(&tid_broadcast, NULL, broadcast_thread, &sock);
 		
 		pthread_join(tid_broadcast, NULL);
-		pthread_cancel(tid_ring);
-		pthread_cancel(tid_reverse);
 		pthread_join(tid_ring, NULL);
 		pthread_join(tid_reverse, NULL);
 		pthread_join(tid_hcsr04, NULL);
@@ -491,8 +477,8 @@ cleanup:
 		close(sock);
 	}
 	ioctl(fd_pdev, MY_IOCTL_CMD_LED_OFF, 0);
-	ioctl(fd_pdev, MY_IOCTL_CMD_IRQ2_EN, 0);
-	ioctl(fd_pdev, MY_IOCTL_CMD_IRQ2_EN, 0);
+	ioctl(fd_pdev, MY_IOCTL_CMD_IRQ1_DIS, 0);
+	ioctl(fd_pdev, MY_IOCTL_CMD_IRQ2_DIS, 0);
 	pthread_mutex_destroy(&send_mutex);
 	pthread_mutex_destroy(&buzzer_mutex);
 	return EXIT_SUCCESS;
@@ -516,7 +502,11 @@ void sigint_handler(int signal)
 	if (sock >= 0) {
 		close(sock);
 	}
+	ioctl(fd_pdev, MY_IOCTL_CMD_LED_OFF, 0);
+	ioctl(fd_pdev, MY_IOCTL_CMD_IRQ1_DIS, 0);
+	ioctl(fd_pdev, MY_IOCTL_CMD_IRQ2_DIS, 0);
+	pthread_mutex_destroy(&send_mutex);
+	pthread_mutex_destroy(&buzzer_mutex);
+	printf("Program exit()");
 	_exit(EXIT_FAILURE);
 }
-
-#endif

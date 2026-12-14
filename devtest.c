@@ -165,7 +165,8 @@ static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 			if(wait_event_interruptible(waitqueue, ring_flag != 0)) {
 				printk("devtest: interrupted\n");
-				return -ERESTARTSYS;
+				//return -ERESTARTSYS;
+				return -EINTR;
 			}
 
 			ring_flag = 0;
@@ -178,7 +179,8 @@ static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 			if(wait_event_interruptible(waitqueue, reverse_flag != 0)) {
 				printk("devtest: interrupted\n");
-				return -ERESTARTSYS;
+				//return -ERESTARTSYS;
+				return -EINTR;
 			}
 
 			reverse_flag = 0;
