@@ -274,13 +274,12 @@ cleanup:
 #include <unistd.h> // close(), ...
 #include <fcntl.h> // fcntl(), ...
 #include <pthread.h> // pthread_create(), ...
-#include <poll.h> // poll()
-#include <sys/epoll.h> // epoll()
 #include <stdio.h> // printf(), ...
 #include <stdlib.h> // exit(), ...
 #include <string.h> // strerror(), ...
 #include <errno.h> // errno
 #include <signal.h> //signal
+#include <sys/ioctl.h> 
 
 #include "protocol.h"
 #include "my_ioctl.h"
@@ -296,7 +295,8 @@ static int fd_buzzer = -1;
 typedef void (*sighandler_t)(int);
 static volatile sig_atomic_t running = 1;
 pid_t pid;
-pthread_mutex_t mutex;
+pthread_mutex_t send_mutex = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t buzzer_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 typedef int SOCKET;
 #define SOCKET_ERROR -1
@@ -326,7 +326,7 @@ char *SERVERIP = (char *)"10.10.16.105";
 #define BUFSIZE 512
 #define NAME_SIZE 40
 char name[NAME_SIZE]="[DEFAULT]";
-SOCKET sock;
+SOCKET sock = INVALID_SOCKET;
 
 struct game_packet recv_pkt;
 int player_id;
@@ -337,7 +337,7 @@ struct client_packet send_pkt;
 
 void *ring_thread(void *arg)
 {
-	SOCKET sock = (int *)arg;
+	SOCKET sock = *(SOCKET *)arg;
 
 	while(recv_pkt.running){
 		if(recv_pkt.event_code == EVT_GAME_OVER){
@@ -349,17 +349,18 @@ void *ring_thread(void *arg)
 			break;
 		}
 
-		pthread_mutex_lock(&mutex);
+		pthread_mutex_lock(&send_mutex);
 		send_pkt.action = ACT_RING;
 		send_pkt.round_id = recv_pkt.round_id;
 		send(sock, &send_pkt, sizeof(send_pkt), 0);
-		pthread_mutex_unlock(&mutex);
+		pthread_mutex_unlock(&send_mutex);
 	}
+	return NULL;
 }
 
 void *reverse_thread(void *arg)
 {
-	SOCKET sock = (int *)arg;
+	SOCKET sock = *(SOCKET *)arg;
 
 	while(recv_pkt.running){
 		if(recv_pkt.event_code == EVT_GAME_OVER){
@@ -378,29 +379,33 @@ void *reverse_thread(void *arg)
 				break;
 			}
 
-			pthread_mutex_lock(&mutex);
+			pthread_mutex_lock(&send_mutex);
 			send_pkt.action = ACT_FLIP;
 			send_pkt.round_id = recv_pkt.round_id;
 			send(sock, &send_pkt, sizeof(send_pkt), 0);
-			pthread_mutex_unlock(&mutex);
+			pthread_mutex_unlock(&send_mutex);
+
 			if (ioctl(fd_pdev, MY_IOCTL_CMD_IRQ2_DIS, 0) < 0) {
 				if (errno == EINTR) break;
 				perror("ioctl KEY_REVERSE");
 				break;
 			}
+		} else {
+			usleep(50000);
 		}
 	}
+	return NULL;
 }
 
 void *hcsr04_thread(void *arg)
 {
-	SOCKET sock = (int *)arg;
+	SOCKET sock = *(SOCKET *)arg;
 	unsigned int echo_us = 0;
     double dist_cm = 0.0;
 	int warn_freq = 1000;
     int is_warning = 0;
 	int packet_send = 0;
-	static unsigned int sleep_count = 0;
+	unsigned int sleep_count = 0;
 	
 	while(recv_pkt.running){
 		if(recv_pkt.event_code == EVT_GAME_OVER){
@@ -411,108 +416,136 @@ void *hcsr04_thread(void *arg)
         } else {
             dist_cm = echo_us / 58.0;
 
-            /* 20cm 이내 접근 시 부저 경고음 */
-            pthread_mutex_lock(&mutex);
-            if (dist_cm > 0.0 && dist_cm < 5) {
+            /* 5cm 이내 접근 시 부저 경고음 + 반칙 패킷 전송 */
+            if (dist_cm > 0.0 && dist_cm < 5.0) {
+				sleep_count++;
                 if (!is_warning) {
+					pthread_mutex_lock(&buzzer_mutex);
                     ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_ON, &warn_freq);
+					pthread_mutex_unlock(&buzzer_mutex);
                     is_warning = 1;
-					if(!packet_send){
-						send_pkt.action = ACT_FLIP;
-						send_pkt.round_id = recv_pkt.round_id;
-						send(sock, &send_pkt, sizeof(send_pkt), 0);
-						packet_send = 1;
-					}
-					
                 }
+				if(!packet_send){
+					pthread_mutex_lock(&send_mutex);
+					send_pkt.action = ACT_FOUL;
+					send_pkt.round_id = recv_pkt.round_id;
+					send(sock, &send_pkt, sizeof(send_pkt), 0);
+					pthread_mutex_unlock(&send_mutex);
+					packet_send = 1;
+					sleep_count = 0;
+				}
             } else {
                 if (is_warning) {
+					pthread_mutex_lock(&buzzer_mutex);
                     ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_OFF, 0);
+					pthread_mutex_unlock(&buzzer_mutex);
                     is_warning = 0;
-					packet_send = 0;
                 }
+				packet_send = 0;
+				sleep_count = 0;
             }
-            pthread_mutex_unlock(&mutex);
         }
         usleep(500000); // 500ms 대기
-		sleep_count++;
-		if(sleep_count > 10) packet_send = 0;
+		if(sleep_count >= 10) {
+			packet_send = 0;
+			sleep_count = 0;
+		}
 	}
+	return NULL;
 }
 
 void *broadcast_thread(void *arg)
 {
-	SOCKET sock = (int *)arg;
+	SOCKET sock = *(SOCKET *)arg;
 	int warn_freq = 500;
 	int success_freq = 2000;
-	while(recv_pkt.running )
+	while(recv_pkt.running)
 	{
-		recv(sock, &recv_pkt, sizeof(recv_pkt), 0);
-		//터미널에 gui 형태로 패킷 내용을 실제 게임처럼 구현
-		if(recv_pkt.event_code == EVT_GAME_OVER){
-			pthread_exit(NULL);
+		ssize_t r = recv(sock, &recv_pkt, sizeof(recv_pkt), 0);
+		if (r <= 0) {
+			printf("Server disconnected.\n");
+			recv_pkt.running = 0;
+			break;
 		}
+		//터미널에 gui 형태로 패킷 내용을 실제 게임처럼 구현
 		switch(recv_pkt.event_code)
 		{
 			case EVT_FLIPPED:
-				if(player_id == recv_pkt.your_id){
-					printf("Filpped\n"); break;
+				if(player_id == recv_pkt.event_player){
+					printf("Flipped\n");
 				}
 				else{
-					printf("Opponent Filpped\n");
-					ioctl(fd_pdev, MY_IOCTL_CMD_LED_ON, 0);
-					break;
+					printf("Opponent Flipped\n");
 				}
+				break;
+
 			case EVT_RING_SUCCESS:
-				if(player_id == recv_pkt.your_id){
-					pthread_mutex_lock(&mutex);
+				if(player_id == recv_pkt.event_player){
 					printf("Ring bell Success\n");
+					pthread_mutex_lock(&buzzer_mutex);
 					ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_ON, &success_freq);
-					sleep(0.5);
-					ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_OFF, &success_freq);
-					pthread_mutex_unlock(&mutex);
-					break;
+					usleep(500000);
+					ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_OFF, 0);
+					pthread_mutex_unlock(&buzzer_mutex);
 				}
+				else{
+					printf("Opponent Ring bell Success\n");
+				}
+				break;
 				
 			case EVT_RING_FAIL:
-				if(player_id == recv_pkt.your_id){
+				if(player_id == recv_pkt.event_player){
 					printf("Ring bell Failed\n");
-					pthread_mutex_lock(&mutex);
+					pthread_mutex_lock(&buzzer_mutex);
 					ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_ON, &warn_freq);
-					sleep(0.1);
-					ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_OFF, &warn_freq);
-					sleep(0.1);
+					usleep(100000);
+					ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_OFF, 0);
+					usleep(100000);
 					ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_ON, &warn_freq);
-					sleep(0.3);
-					ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_OFF, &warn_freq);
-					pthread_mutex_unlock(&mutex);
-					break;
+					usleep(300000);
+					ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_OFF, 0);
+					pthread_mutex_unlock(&buzzer_mutex);
 				}
+				else{
+					printf("Opponent Ring bell Failed\n");
+				}
+				break;
+
 			case EVT_FOUL_PENALTY:
-				if(player_id == recv_pkt.your_id){
+				if(player_id == recv_pkt.event_player){
 					printf("You got a penalty\n");
-					break;
 				}
 				else{
 					printf("Opponent got a penalty\n");
-					break;
 				}
-			case EVT_GAME_OVER:
-				printf("Game Over\n");
-				return;
-
-			case EVT_OPPONENT_LEFT:
 				break;
 
+			case EVT_GAME_OVER:
+				printf("Game Over\n");
+				return NULL;
+
+			case EVT_OPPONENT_LEFT:
+				printf("Opponent left the game.\n");
+				return NULL;
+		}
+
+		/* 현재 턴 기준으로 LED 동기화 */
+		if (recv_pkt.running) {
+			if (recv_pkt.current_turn == player_id) {
+				ioctl(fd_pdev, MY_IOCTL_CMD_LED_ON, 0);
+			} else {
+				ioctl(fd_pdev, MY_IOCTL_CMD_LED_OFF, 0);
+			}
 		}
 	}
+	return NULL;
 }
 
 int main(int argc, char *argv[])
 {
 	pthread_t tid_ring, tid_reverse, tid_hcsr04, tid_broadcast;
+	pid = getpid();
     unsigned int echo_us = 0;
-    double dist_cm = 0.0;
 	int ret = 1, retval = 1;
 
 	sighandler_t sig_ret;
@@ -541,21 +574,21 @@ int main(int argc, char *argv[])
 	if (!ret){
 		printf("A switch connected\n");
 	}
-	else return EXIT_FAILURE;
+	else goto cleanup;
 
 	ret = ioctl(fd_pdev, MY_IOCTL_CMD_KEY_REVERSE);
 	if (!ret){
 		printf("B switch connected\n");
 	}
-	else return EXIT_FAILURE;
+	else goto cleanup;
 
 	printf("Device Checking: Release hands from A switch for 5s.\n");
-	sleep(10);
+	sleep(5);
 	ret = ioctl(fd_hcsr04, MY_IOCTL_CMD_GET_DIST, &echo_us);
 	if (!ret){
 		printf("hcsr04 connected\n");
 	}
-	else return EXIT_FAILURE;
+	else goto cleanup;
 	printf("=== All Drivers Test done.(Press Ctrl+C to exit) ===\n");
 
 	sprintf(name, "%s", argv[1]);
@@ -572,28 +605,39 @@ int main(int argc, char *argv[])
 
 	printf("Waiting player...\n");
 
-	recv(sock, &recv_pkt, sizeof(recv_pkt), 0);
+	if (recv(sock, &recv_pkt, sizeof(recv_pkt), 0) <= 0) {
+		err_display("recv() error");
+		goto cleanup;
+	}
 	player_id = recv_pkt.your_id;
 
-	pthread_mutex_init(&mutex, NULL);
-	
-	for(;;){
-		if(recv_pkt.event_code == EVT_GAME_START){
-			pthread_create(&tid_ring, NULL, ring_thread, &sock);
-			pthread_create(&tid_reverse, NULL, reverse_thread, &sock);
-			pthread_create(&tid_hcsr04, NULL, hcsr04_thread, &sock);
-			pthread_create(&tid_broadcast, NULL, broadcast_thread, &sock);
-
-			pthread_join(tid_ring, NULL);
-			pthread_join(tid_reverse, NULL);
-			pthread_join(tid_hcsr04, NULL);
-			pthread_join(tid_broadcast, NULL);
-			break;
+	if(recv_pkt.event_code == EVT_GAME_START){
+		/* 게임 시작 시 선공 플레이어 LED 켜기, 후공은 IRQ2 비활성화 */
+		if (recv_pkt.current_turn == player_id) {
+			ioctl(fd_pdev, MY_IOCTL_CMD_LED_ON, 0);
+		} else {
+			ioctl(fd_pdev, MY_IOCTL_CMD_LED_OFF, 0);
+			ioctl(fd_pdev, MY_IOCTL_CMD_IRQ2_DIS, 0);
 		}
+
+		pthread_create(&tid_ring, NULL, ring_thread, &sock);
+		pthread_create(&tid_reverse, NULL, reverse_thread, &sock);
+		pthread_create(&tid_hcsr04, NULL, hcsr04_thread, &sock);
+		pthread_create(&tid_broadcast, NULL, broadcast_thread, &sock);
+		
+		pthread_join(tid_broadcast, NULL);
+		pthread_cancel(tid_ring);
+		pthread_cancel(tid_reverse);
+		pthread_join(tid_ring, NULL);
+		pthread_join(tid_reverse, NULL);
+		pthread_join(tid_hcsr04, NULL);
 	}
 
 	if(player_id == recv_pkt.winner){
 		printf("You Win!\n");
+	}
+	else if(recv_pkt.winner == -1){
+		printf("Draw!\n");
 	}
 	else{
 		printf("You Lose!\n");
@@ -612,14 +656,18 @@ cleanup:
     if (fd_hcsr04 >= 0) {
         close(fd_hcsr04);
     }
-	close(sock);
-	pthread_mutex_destroy(&mutex);
+	if (sock >= 0) {
+		close(sock);
+	}
+	pthread_mutex_destroy(&send_mutex);
+	pthread_mutex_destroy(&buzzer_mutex);
 	return EXIT_SUCCESS;
 }
 
 void sigint_handler(int signal)
 {
-	printf("[%d] got signal %d\n client off\n", pid, signal);
+	(void)signal;
+	running = 0;
 	if (fd_buzzer >= 0) {
         ioctl(fd_buzzer, MY_IOCTL_CMD_BUZZER_OFF, 0);
         close(fd_buzzer);
@@ -631,8 +679,10 @@ void sigint_handler(int signal)
     if (fd_hcsr04 >= 0) {
         close(fd_hcsr04);
     }
-	close(sock);
-	pthread_mutex_destroy(&mutex);
+	if (sock >= 0) {
+		close(sock);
+	}
+	_exit(EXIT_FAILURE);
 }
 
 #endif
